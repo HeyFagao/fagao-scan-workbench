@@ -204,7 +204,7 @@ def _panel(snapshots, platform, label, board, metric_label, expected_channels):
             grouped[_scope_key(snapshot)].append(snapshot)
     latest = {scope: _latest_current(group) for scope, group in grouped.items()}
     ordered = sorted(latest.values(), key=_latest_key, reverse=True)
-    all_books, channel_books, categories = {}, defaultdict(set), []
+    all_books, unique_raw_books, channel_books, categories = {}, {}, defaultdict(set), []
     for snapshot in ordered:
         refs = []
         for book_id, book in _books(snapshot).items():
@@ -213,6 +213,7 @@ def _panel(snapshots, platform, label, board, metric_label, expected_channels):
             channel_books[snapshot['channel']].add(book_id)
             if book_id not in all_books:
                 all_books[book_id] = ref
+                unique_raw_books[book_id] = book
         values = [item['primary_count'] for item in refs if item['primary_count'] is not None]
         examples = sorted(refs, key=_ref_order)
         categories.append({
@@ -287,6 +288,17 @@ def _panel(snapshots, platform, label, board, metric_label, expected_channels):
     metric_values = [item['primary_count'] for item in refs if item['primary_count'] is not None]
     latest_collected = max(ordered, key=_collected_order).get('collected_at') if ordered else None
     from .dashboard import build_dashboard
+    from .fanqie_telemetry import build_fanqie_insights
+    fanqie_overview_insights = (
+        build_fanqie_insights({
+            'platform': 'fanqie',
+            'board': board,
+            'category': '新书榜全分类汇总',
+            'books': list(unique_raw_books.values()),
+        })
+        if platform == 'fanqie'
+        else None
+    )
     return {
         'platform': platform, 'label': label, 'board': board, 'metric_label': metric_label,
         'scope_label': '男频 · 女频 · 新书榜' if platform == 'fanqie' else f'{label} · 月票榜',
@@ -303,6 +315,7 @@ def _panel(snapshots, platform, label, board, metric_label, expected_channels):
         'formulas': formulas, 'candidates': candidates[:12], 'candidate_basis': candidate_basis,
         'growth': _growth(latest, grouped, platform, metric_label),
         'dashboard': build_dashboard(platform, ordered, grouped),
+        'fanqie_insights': fanqie_overview_insights,
         'methods': [
             '番茄仅汇总男频、女频新书榜，阅读榜不参与任何首页统计。' if platform == 'fanqie'
             else '仅汇总本平台已接入的月票榜；与其他平台分别统计，原榜名次不混排。',

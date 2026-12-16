@@ -73,6 +73,40 @@ def _fetch(url, mobile=False, opener=None, referer=None, timeout=20, read_body=T
         raise CollectorError("平台暂时无法连接，请检查网络后重试；上次结果仍保留。", "network_error") from e
 
 
+_ORIGINAL_FETCH = _fetch
+
+
+def _attach_fanqie_telemetry_and_insights(result, options, data_dir, *, is_preview=False):
+    """Enrich Fanqie books with deep telemetry and board-level track insights.
+
+    When unit tests mock ``collectors._fetch`` without explicitly opting into live
+    telemetry, skip live upstream telemetry network calls so offline fixtures stay offline.
+    """
+    from . import fanqie_telemetry
+
+    books = result.get("books")
+    if isinstance(books, list) and books:
+        allow_live = (
+            (_fetch is _ORIGINAL_FETCH and options.get("telemetry") is not False)
+            or (options.get("telemetry") is True)
+        )
+        try:
+            fanqie_telemetry.enrich_fanqie_books(
+                books,
+                data_dir=data_dir,
+                with_extras=True,
+                cache_only=not allow_live,
+                timeout_sec=3.8 if is_preview else 6.5,
+            )
+        except Exception as exc:
+            if network.is_authorization_error(exc):
+                raise
+    insights = fanqie_telemetry.build_fanqie_insights(result)
+    if insights is not None:
+        result["fanqie_insights"] = insights
+    return result
+
+
 def probe_network():
     """Check response headers through the real transport, without reading a book."""
     result = {"target": FANQIE + "/rank/0_1_253", "checked_at": datetime.now(timezone.utc).isoformat()}
@@ -315,6 +349,7 @@ def _fanqie(options, progress, data_dir=None):
                                   "initial_page_size": initial_page_size})
         if rank_version.isdigit() and len(rank_version) == 10:
             raw["data_date"] = datetime.fromtimestamp(int(rank_version), timezone.utc).isoformat()
+        _attach_fanqie_telemetry_and_insights(raw, options, data_dir, is_preview=(pages_fetched == 1))
         _notify_snapshot(progress, raw, len(rows) < limit and pages_fetched < max_pages)
 
     publish_page()
@@ -499,6 +534,7 @@ def _fanqie(options, progress, data_dir=None):
                                "source_total": rank_data.get("total_num"), "page_size": 100, "initial_page_size": initial_page_size})
     if rank_version.isdigit() and len(rank_version) == 10:
         result["data_date"] = datetime.fromtimestamp(int(rank_version), timezone.utc).isoformat()
+    _attach_fanqie_telemetry_and_insights(result, options, data_dir, is_preview=False)
     return result
 
 

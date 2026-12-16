@@ -48,6 +48,16 @@
   let foregroundMembershipBusy=false, foregroundMembershipAt=-Infinity, foregroundMembershipGeneration=0;
   let legacy={checked:false,checking:false,decision_required:false,counts:{},error:''},legacyBusy=false,legacyConfirmed=false,legacyRequest=0;
   let callbackNotice='';
+  const UPGRADE_NOTICE_KEY='fagao.workbench.notice.read.v21';
+  const FQ_COCKPIT_COLLAPSED_KEY='fagao.workbench.fq_cockpit.collapsed';
+  let fqCockpitCollapsed=false;
+  try{fqCockpitCollapsed=window.localStorage.getItem(FQ_COCKPIT_COLLAPSED_KEY)==='1';}catch{}
+  const FANQIE_FILTER_OPTIONS=[['all','全部'],['dark_horse','潜力黑马'],['newcomer','新人突围'],['mainstream_pool','主流冷启动组'],['high_audio','高听书盘']];
+  const FANQIE_SORT_OPTIONS=[['source','原榜名次'],['read_14d','14天在读'],['shelf_14d','14天书架'],['urge_count','催更数'],['dhrs_score','黑马指数'],['read_to_shelf_rate','读架转化率']];
+  const FANQIE_SORT_KEYS=new Set(['read_14d','shelf_14d','urge_count','dhrs_score','read_to_shelf_rate']);
+  const FANQIE_SORT_LABELS=Object.fromEntries(FANQIE_SORT_OPTIONS);
+  const FANQIE_FILTER_LABELS=Object.fromEntries(FANQIE_FILTER_OPTIONS);
+  const TELEMETRY_VALUE_KEYS=['score','urge_count','click_count','shelf_count','read_count_14d','read_count_30d','shelf_count_14d','comment_count','listen_count_14d','listen_count_30d','author_level','author_book_count','cold_start_group','risk_level','cold_start_audit','dhrs_score','read_to_shelf_rate','listen_ratio'];
   const readable=()=>membership.allowed || membership.can_read_history===true;
   const legacyBlocked=()=>membership.allowed && (!legacy.checked || legacy.decision_required || !!legacy.error);
   const readOnlyPosts=new Set(['/api/view','/api/insights','/api/resolve']);
@@ -571,19 +581,79 @@
     });
     return saving;
   }
+  function hasBookTelemetry(book) {
+    const t = book?.telemetry;
+    if (!t || typeof t !== 'object') return false;
+    if (t.ip_adaptation === true || t.is_dark_horse === true) return true;
+    return TELEMETRY_VALUE_KEYS.some((k) => t[k] !== null && t[k] !== undefined && t[k] !== '');
+  }
+  function isFanqieTelemetryBoard(snap = snapshot) {
+    if (!snap) return false;
+    if (snap.platform === 'fanqie') return true;
+    if (snap.platform === 'fanqie_recommend') return Boolean(snap.fanqie_insights || (snap.books || []).some(hasBookTelemetry));
+    return false;
+  }
+  function hasBoardTelemetry(snap = snapshot) {
+    if (!isFanqieTelemetryBoard(snap)) return false;
+    if (snap.fanqie_insights?.available === true) return true;
+    return (snap.books || []).some(hasBookTelemetry);
+  }
+  function matchesFanqieFilter(book, filterKey) {
+    if (!filterKey || filterKey === 'all') return true;
+    const t = book?.telemetry;
+    if (!t || typeof t !== 'object') return false;
+    if (filterKey === 'dark_horse') return typeof t.is_dark_horse === 'boolean' ? t.is_dark_horse : Boolean(t.dhrs_score != null && Number.isFinite(Number(t.dhrs_score)) && Number(t.dhrs_score) >= 68);
+    if (filterKey === 'newcomer') return typeof t.is_newcomer === 'boolean' ? t.is_newcomer : false;
+    if (filterKey === 'mainstream_pool') return typeof t.is_mainstream_pool === 'boolean' ? t.is_mainstream_pool : ['11','40'].includes(String(t.cold_start_group_code || ''));
+    if (filterKey === 'high_audio') return typeof t.is_high_audio === 'boolean' ? t.is_high_audio : Boolean(t.listen_ratio != null && Number.isFinite(Number(t.listen_ratio)) && Number(t.listen_ratio) >= 0.22);
+    return true;
+  }
+  function fanqieSortValue(book, sortKey) {
+    const t = book?.telemetry;
+    if (!t || typeof t !== 'object') return null;
+    const raw = sortKey === 'read_14d' ? t.read_count_14d
+      : sortKey === 'shelf_14d' ? t.shelf_count_14d
+      : sortKey === 'urge_count' ? t.urge_count
+      : sortKey === 'dhrs_score' ? t.dhrs_score
+      : sortKey === 'read_to_shelf_rate' ? t.read_to_shelf_rate
+      : null;
+    if (raw === null || raw === undefined || raw === '') return null;
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : null;
+  }
+  function baseFilteredBooks(books = snapshot?.books || [], filters = view().filters || {}) {
+    const query = String(filters.query || '').trim().toLowerCase();
+    let result = books.filter((b) => !query || [b.title,b.author,b.summary,...(Array.isArray(b.tags)?b.tags:[b.tags || ''])].join(' ').toLowerCase().includes(query));
+    if (filters.favorites) result = result.filter((b) => favorite(b));
+    return result;
+  }
   function orderedBooks() {
     if (!snapshot) return [];
-    const books = snapshot.books || [], v = view();
-    if (Array.isArray(v.ordered_ids)) {
+    const books = snapshot.books || [], v = view(), filters = v.filters || {};
+    const usesFanqieClientOrder = isFanqieTelemetryBoard(snapshot) && (
+      (filters.fanqie_filter && filters.fanqie_filter !== 'all') || FANQIE_SORT_KEYS.has(filters.sort)
+    );
+    if (!usesFanqieClientOrder && Array.isArray(v.ordered_ids)) {
       const index = new Map(books.map((b) => [b.id,b]));
       return v.ordered_ids.map((id) => index.get(id)).filter(Boolean);
     }
-    const filters = v.filters || {}, query = String(filters.query || '').trim().toLowerCase();
-    let result = books.filter((b) => !query || [b.title,b.author,b.summary,...(Array.isArray(b.tags)?b.tags:[b.tags || ''])].join(' ').toLowerCase().includes(query));
-    if (filters.favorites) result = result.filter((b) => favorite(b));
-    if (filters.sort === 'title') result.sort((a,b) => a.title.localeCompare(b.title,'zh-CN'));
-    if (filters.sort === 'rank_desc') result.sort((a,b) => (b.rank ?? -1)-(a.rank ?? -1));
-    if (filters.sort === 'rank' || filters.sort === 'rank_asc') result.sort((a,b) => (a.rank ?? Infinity)-(b.rank ?? Infinity));
+    let result = baseFilteredBooks(books, filters);
+    if (filters.fanqie_filter && filters.fanqie_filter !== 'all' && isFanqieTelemetryBoard(snapshot)) {
+      result = result.filter((b) => matchesFanqieFilter(b, filters.fanqie_filter));
+    }
+    const sortKey = filters.sort || 'source';
+    if (sortKey === 'title') result.sort((a,b) => a.title.localeCompare(b.title,'zh-CN'));
+    else if (sortKey === 'rank_desc') result.sort((a,b) => (b.rank ?? -1)-(a.rank ?? -1));
+    else if (sortKey === 'rank' || sortKey === 'rank_asc') result.sort((a,b) => (a.rank ?? Infinity)-(b.rank ?? Infinity));
+    else if (FANQIE_SORT_KEYS.has(sortKey)) {
+      result.sort((a,b) => {
+        const va = fanqieSortValue(a, sortKey), vb = fanqieSortValue(b, sortKey);
+        if (va === null && vb === null) return (a.rank ?? Infinity) - (b.rank ?? Infinity);
+        if (va === null) return 1;
+        if (vb === null) return -1;
+        return (vb - va) || ((a.rank ?? Infinity) - (b.rank ?? Infinity));
+      });
+    }
     return result;
   }
   function setPlatformButtons(nav, html) {
@@ -820,14 +890,23 @@
       else if(failed)body+=empty(restricted?'来源暂不接受工作台读取':'本次榜单读取未完成', (recentJob.message || '请稍后重试。')+(p.id==='scribblehub'?' 也可导入在浏览器中保存的榜单 HTML。':''),sourceActions(p)+'<button class="button secondary small" data-action="collect">重试读取</button>','▤','source-failure');
       else body += empty(job ? '正在读取平台榜单' : '正在同步作品',job ? '作品会在完成后自动显示。你可以先浏览其他平台。' : '工作台会自动取得当前榜单。已有资料也可以直接导入。','<button class="button secondary" data-action="import-snapshot">导入已有书目</button>','▤');
     } else {
+      body += renderFanqieInsightDashboard();
       body += renderToolbar();
+      body += renderFanqieQuickBar();
       const books = orderedBooks(), size = Math.max(1,Number(view().page_size) || 20), page = Math.max(1,Number(view().page) || 1), pages = Math.max(1,Math.ceil(books.length/size));
       const windowKey=[snapshot.platform,snapshot.channel,snapshot.category,snapshot.board,viewingHistory()?snapshot.id:'live',JSON.stringify(view().filters || {}),page,size].join('|');
       if(listWindow.key!==windowKey)listWindow={key:windowKey,count:size};
       const start = (Math.min(page,pages)-1)*size, end=Math.min(books.length,start+(page===1?listWindow.count:size)), sliced = books.slice(start,end);
-      body += '<div class="book-layout"><div class="book-list"><div class="list-key"><span>列表序号 / 作品</span><span>'+ (isLibrary ? '资料来源' : isRecommendation()?'推荐顺序':usesSourcePositions(snapshot)?'来源位置':mode()==='overseas'?'来源名次':'原榜名次') +'</span></div>';
+      const fqBoard = isFanqieTelemetryBoard(snapshot), activeFilters = view().filters || {};
+      const activeFqHint = fqBoard && ((activeFilters.fanqie_filter && activeFilters.fanqie_filter !== 'all') || FANQIE_SORT_KEYS.has(activeFilters.sort))
+        ? `<em class="fq-order-hint">${[activeFilters.fanqie_filter && activeFilters.fanqie_filter !== 'all' ? '已筛：' + (FANQIE_FILTER_LABELS[activeFilters.fanqie_filter] || '') : '', FANQIE_SORT_KEYS.has(activeFilters.sort) ? '按' + (FANQIE_SORT_LABELS[activeFilters.sort] || '') + '排序' : ''].filter(Boolean).join(' · ')}（右侧保留原榜名次）</em>` : '';
+      body += '<div class="book-layout"><div class="book-list"><div class="list-key"><span>列表序号 / 作品'+activeFqHint+'</span><span>'+ (isLibrary ? '资料来源' : isRecommendation()?'推荐顺序':usesSourcePositions(snapshot)?'来源位置':mode()==='overseas'?'来源名次':'原榜名次') +'</span></div>';
       if (!books.length) body += empty('没有匹配的作品','换个关键词，或清除筛选条件。','<button class="button secondary small" data-action="clear-filters">清除筛选</button>','⌕','compact');
-      else body += sliced.map((b,i) => `<button class="book-row" data-action="select-book" data-book="${escape(b.id)}" aria-pressed="${b.id===view().selected_id}"><span class="list-number">${String(start+i+1).padStart(2,'0')}</span>${cover(b)}<span class="row-content"><span class="book-title">${escape(b.title)}${favorite(b) ? '<span class="star" aria-label="已收藏"> ♡</span>' : ''}</span><span class="book-meta">${[b.author || (omitMissingAuthor()?'':'作者未提供'),Array.isArray(b.tags)?b.tags.slice(0,2).join(' · '):b.tags,b.status].filter(Boolean).map(escape).join('<span>·</span>')}</span><span class="row-summary">${escape(b.summary || '本次来源未提供简介')}</span><span class="row-metrics">${metricsHTML(b)}</span></span><span class="rank">${isLibrary ? '书库' : Number.isFinite(b.rank) ? (isRecommendation()?'推荐 ':'# ')+b.rank : isRecommendation()?'推荐':'—'}</span></button>`).join('');
+      else body += sliced.map((b,i) => {
+        const showOriginPrefix = fqBoard && !isLibrary && !isRecommendation() && !usesSourcePositions(snapshot) && Number.isFinite(b.rank);
+        const rankCell = isLibrary ? '书库' : Number.isFinite(b.rank) ? (showOriginPrefix ? `<small class="rank-origin">原榜</small># ${b.rank}` : (isRecommendation()?'推荐 ':'# ')+b.rank) : isRecommendation()?'推荐':'—';
+        return `<button class="book-row${showOriginPrefix?' fq-book-row':''}" data-action="select-book" data-book="${escape(b.id)}" aria-pressed="${b.id===view().selected_id}"><span class="list-number">${String(start+i+1).padStart(2,'0')}</span>${cover(b)}<span class="row-content"><span class="book-title">${escape(b.title)}${favorite(b) ? '<span class="star" aria-label="已收藏"> ♡</span>' : ''}</span><span class="book-meta">${[b.author || (omitMissingAuthor()?'':'作者未提供'),Array.isArray(b.tags)?b.tags.slice(0,2).join(' · '):b.tags,b.status].filter(Boolean).map(escape).join('<span>·</span>')}</span><span class="row-summary">${escape(b.summary || '本次来源未提供简介')}</span><span class="row-metrics">${metricsHTML(b)}</span>${renderBookTelemetryStrip(b)}</span><span class="rank">${rankCell}</span></button>`;
+      }).join('');
       const continuation=membership.allowed?continuationJob():null;
       if(page===1 && (end<books.length || continuation))body+=`<div class="list-load-more" id="list-end"><button class="button secondary" data-action="load-more">${end<books.length?`加载更多作品（已显示 ${end} / ${books.length}）`:'继续读取后续作品'}</button><small>${end<books.length?'向下浏览时继续显示后续作品':'已取得的作品可先浏览，继续向下时再读取后续页面'}</small></div>`;
       if (books.length) body += `<div class="pagination"><span>共 ${books.length} ${itemUnit()} · 序号跨页连续</span><div><button data-action="page" data-page="${page-1}" aria-label="上一页" ${page<=1?'disabled':''}>‹</button><span>${Math.min(page,pages)} / ${pages}</span><button data-action="page" data-page="${page+1}" aria-label="下一页" ${page>=pages?'disabled':''}>›</button></div></div>`;
@@ -1007,11 +1086,257 @@
     const categories=categoryNames(id,options), frequent=(options.channel==='女频'?['古言脑洞','现言脑洞','豪门总裁','年代','种田','快穿']:[options.category]).filter(value=>categories.includes(value));
     return `<div class="board-controls"><label>频道<select id="board-channel" ${channels.length===1 || !membership.allowed?'disabled':''}>${channels.map(value=>`<option value="${escape(value)}" ${value===options.channel?'selected':''}>${escape(channelLabel(id,value))}</option>`).join('')}</select></label><label>榜单<select id="board-kind" ${!membership.allowed?'disabled':''}>${boardNames(id,options.channel).map(value=>`<option ${value===options.board?'selected':''}>${escape(value)}</option>`).join('')}</select></label>${periodControl}<label>分类<select id="board-category" aria-label="榜单分类" ${categories.length<=1 || !membership.allowed?'disabled':''}>${categories.map(value=>`<option ${value===options.category?'selected':''}>${escape(value)}</option>`).join('')}</select></label><div class="auto-status">${currentJob() && !currentJob().waiting_for_more?'<span class="spinner"></span>':`<span class="status-dot${!viewingHistory() && accessRestricted(latestCollectionJob())?'':' online'}"></span>`}<span>${escape(status)}</span>${viewingHistory()?'<button data-action="resume-auto">恢复自动更新</button>':''}</div></div>${(id==='fanqie' || mode()==='overseas') && (mode()==='overseas'?categories:frequent).length>1?`<div class="category-shortcuts" aria-label="常用分类"><span>${mode()==='overseas'?'分类':'常用'}</span>${(mode()==='overseas'?categories:frequent).map(value=>`<button data-action="category" data-category="${escape(value)}" aria-pressed="${value===options.category}">${escape(value)}</button>`).join('')}</div>`:''}`;
   }
+  function fqCountText(value, {integerOnly = false} = {}) {
+    if (value === null || value === undefined || value === '') return '—';
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < 0) return '—';
+    if (integerOnly) return Math.round(n).toLocaleString('zh-CN');
+    if (n >= 100000000) return (n / 100000000).toLocaleString('zh-CN', {maximumFractionDigits: 2}) + '亿';
+    if (n >= 10000) return (n / 10000).toLocaleString('zh-CN', {maximumFractionDigits: n >= 1000000 ? 1 : 2}) + '万';
+    return Math.round(n).toLocaleString('zh-CN');
+  }
+  function fqScoreText(value) {
+    if (value === null || value === undefined || value === '') return '—';
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? n.toFixed(1) : '—';
+  }
+  function fqRatioText(value, digits = 1) {
+    if (value === null || value === undefined || value === '') return '—';
+    const n = Number(value);
+    return Number.isFinite(n) ? (n * 100).toFixed(digits) + '%' : '—';
+  }
+  function fqMedian(values) {
+    const nums = values.filter((v) => v !== null && v !== undefined && Number.isFinite(Number(v))).map(Number).sort((a, b) => a - b);
+    if (!nums.length) return null;
+    const mid = Math.floor(nums.length / 2);
+    return nums.length % 2 ? nums[mid] : (nums[mid - 1] + nums[mid]) / 2;
+  }
+  function resolveFanqieInsights(snap = snapshot) {
+    if (!isFanqieTelemetryBoard(snap)) return null;
+    if (snap.fanqie_insights && typeof snap.fanqie_insights === 'object') return snap.fanqie_insights;
+    const books = Array.isArray(snap.books) ? snap.books : [];
+    const enriched = books.filter(hasBookTelemetry);
+    if (!enriched.length) {
+      return {
+        available: false,
+        sample_count: books.length,
+        telemetry_count: 0,
+        reason: '重新更新当前番茄榜单后即可查看 16 项深度数据与赛道开书洞见。'
+      };
+    }
+    const newcomerCount = enriched.filter((b) => matchesFanqieFilter(b, 'newcomer')).length;
+    const darkHorseBooks = enriched.filter((b) => matchesFanqieFilter(b, 'dark_horse'));
+    const mainstreamCount = enriched.filter((b) => matchesFanqieFilter(b, 'mainstream_pool')).length;
+    const highAudioCount = enriched.filter((b) => matchesFanqieFilter(b, 'high_audio')).length;
+    const newcomerRate = newcomerCount / enriched.length;
+    const mainstreamRate = mainstreamCount / enriched.length;
+    const shelfRates = enriched.map((b) => b.telemetry?.read_to_shelf_rate).filter((v) => v != null && Number.isFinite(Number(v))).map(Number);
+    const listenRates = enriched.map((b) => b.telemetry?.listen_ratio).filter((v) => v != null && Number.isFinite(Number(v))).map(Number);
+    const avgShelfRate = shelfRates.length ? shelfRates.reduce((a, b) => a + b, 0) / shelfRates.length : null;
+    const medShelfRate = fqMedian(shelfRates);
+    const medRead14d = fqMedian(enriched.map((b) => b.telemetry?.read_count_14d));
+    const medShelf14d = fqMedian(enriched.map((b) => b.telemetry?.shelf_count_14d));
+    const audioPenetration = fqMedian(listenRates);
+    const level = newcomerRate >= 0.32 && mainstreamRate >= 0.55 ? 'green' : newcomerRate < 0.16 || mainstreamRate < 0.35 ? 'red' : 'amber';
+    const label = level === 'green' ? '新人友好 · 活水充沛' : level === 'red' ? '头部拥挤 · 老书占优' : '竞争适中 · 结构分化';
+    const poolMap = new Map();
+    for (const b of enriched) {
+      const code = String(b.telemetry?.cold_start_group_code || '');
+      const poolLabel = String(b.telemetry?.cold_start_group || '').trim();
+      if (!poolLabel) continue;
+      const prev = poolMap.get(poolLabel) || {code, label: poolLabel, count: 0};
+      prev.count += 1;
+      poolMap.set(poolLabel, prev);
+    }
+    const dist = [...poolMap.values()].sort((a, b) => b.count - a.count).map((item) => ({...item, share: item.count / enriched.length}));
+    const recs = [];
+    recs.push(level === 'green'
+      ? `本榜新人突围率达 ${fqRatioText(newcomerRate)}，主流冷启动组占比 ${fqRatioText(mainstreamRate)}，适合新书凭借强开篇钩子直接切入。`
+      : level === 'red'
+        ? `前排高阶作者或存量老书占比较高（新人占比 ${fqRatioText(newcomerRate)}），切忌照搬老书慢热铺垫，建议从细分反差设定寻找切口。`
+        : `赛道处于新老混战阶段（新人突围率 ${fqRatioText(newcomerRate)}），建议优先拆解榜内低等级高转化黑马作品的前三章节奏。`);
+    if (avgShelfRate !== null) {
+      recs.push(`当前榜单平均读架转化率为 ${fqRatioText(avgShelfRate)}，开书打磨书名与简介时可将此作为首轮测试参考线。`);
+    }
+    if (audioPenetration !== null && (audioPenetration >= 0.25 || highAudioCount >= 5)) {
+      recs.push(`赛道听书渗透率达 ${fqRatioText(audioPenetration)}（高听书盘 ${highAudioCount} 本），行文保持清晰对话与顺畅短句更利于兼顾听书读者。`);
+    }
+    const topHorses = [...darkHorseBooks].sort((a, b) => (Number(b.telemetry?.dhrs_score || 0) - Number(a.telemetry?.dhrs_score || 0)) || ((a.rank ?? 9999) - (b.rank ?? 9999))).slice(0, 3).map((b) => ({
+      book_id: b.id, title: b.title, rank: b.rank, dhrs_score: b.telemetry?.dhrs_score,
+      author_level: b.telemetry?.author_level, author_book_count: b.telemetry?.author_book_count,
+      read_count_14d: b.telemetry?.read_count_14d, read_to_shelf_rate: b.telemetry?.read_to_shelf_rate
+    }));
+    return {
+      available: true,
+      sample_count: books.length,
+      telemetry_count: enriched.length,
+      traffic_light: {level, label, summary: ''},
+      newcomer_breakout_rate: newcomerRate,
+      newcomer_count: newcomerCount,
+      dark_horse_count: darkHorseBooks.length,
+      top_dark_horses: topHorses,
+      median_read_14d: medRead14d !== null ? Math.round(medRead14d) : null,
+      median_shelf_14d: medShelf14d !== null ? Math.round(medShelf14d) : null,
+      median_read_to_shelf_rate: medShelfRate,
+      avg_read_to_shelf_rate: avgShelfRate,
+      audio_penetration_rate: audioPenetration,
+      high_audio_count: highAudioCount,
+      mainstream_pool_count: mainstreamCount,
+      mainstream_pool_rate: mainstreamRate,
+      cold_start_distribution: dist,
+      recommendations: recs.slice(0, 4)
+    };
+  }
+  function renderFanqieInsightDashboard() {
+    const insights = resolveFanqieInsights(snapshot);
+    if (!insights) return '';
+    const light = insights.traffic_light || {};
+    const levelClass = ['green','amber','red'].includes(light.level) ? `level-${light.level}` : '';
+    const statusBadge = insights.available
+      ? `<span class="fq-traffic-pill ${levelClass}"><span class="fq-traffic-dot" aria-hidden="true"></span>${escape(light.label || '赛道状态已就绪')}</span>`
+      : '<span class="fq-traffic-pill">待更新深度指标</span>';
+    const metaText = insights.available
+      ? `深度样本 ${Number(insights.telemetry_count || 0).toLocaleString('zh-CN')} / ${Number(insights.sample_count || (snapshot?.books || []).length).toLocaleString('zh-CN')} 本`
+      : `当前快照 ${Number(insights.sample_count || (snapshot?.books || []).length).toLocaleString('zh-CN')} 本`;
+    let content = '';
+    if (!fqCockpitCollapsed) {
+      if (!insights.available) {
+        content = `<div class="fq-cockpit-body"><p class="fq-cockpit-pending">${escape(insights.reason || '重新更新当前番茄榜单后即可查看 16 项深度数据与赛道开书洞见。')}</p></div>`;
+      } else {
+        const recs = Array.isArray(insights.recommendations) ? insights.recommendations.filter(Boolean).slice(0, 4) : [];
+        if (!recs.length && light.summary) recs.push(light.summary);
+        const pools = Array.isArray(insights.cold_start_distribution) ? insights.cold_start_distribution.slice(0, 5) : [];
+        const topHorses = Array.isArray(insights.top_dark_horses) ? insights.top_dark_horses.slice(0, 3) : [];
+        content = `<div class="fq-cockpit-body">`
+          + `<div class="fq-kpi-grid" role="group" aria-label="番茄赛道核心指标">`
+          + `<div class="fq-kpi-cell"><span class="fq-kpi-label">新人突围率</span><strong class="fq-kpi-value">${escape(fqRatioText(insights.newcomer_breakout_rate))}</strong><span class="fq-kpi-sub">Lv.1~3 或少书作者 ${Number(insights.newcomer_count || 0)} 本</span></div>`
+          + `<div class="fq-kpi-cell"><span class="fq-kpi-label">14天在读中位数</span><strong class="fq-kpi-value">${escape(fqCountText(insights.median_read_14d))}</strong><span class="fq-kpi-sub">14天书架中位 ${escape(fqCountText(insights.median_shelf_14d))}</span></div>`
+          + `<div class="fq-kpi-cell"><span class="fq-kpi-label">平均读架转化率</span><strong class="fq-kpi-value">${escape(fqRatioText(insights.avg_read_to_shelf_rate ?? insights.median_read_to_shelf_rate))}</strong><span class="fq-kpi-sub">中位转化 ${escape(fqRatioText(insights.median_read_to_shelf_rate))}</span></div>`
+          + `<div class="fq-kpi-cell"><span class="fq-kpi-label">听书渗透率</span><strong class="fq-kpi-value">${escape(fqRatioText(insights.audio_penetration_rate))}</strong><span class="fq-kpi-sub">高听书盘 ${Number(insights.high_audio_count || 0)} 本</span></div>`
+          + `<div class="fq-kpi-cell"><span class="fq-kpi-label">潜力黑马本数</span><strong class="fq-kpi-value">${Number(insights.dark_horse_count || 0)} 本</strong><span class="fq-kpi-sub">主流冷启动 ${escape(fqRatioText(insights.mainstream_pool_rate))} (${Number(insights.mainstream_pool_count || 0)}本)</span></div>`
+          + `</div>`
+          + `<div class="fq-insight-split">`
+          + `<div class="fq-insight-box"><div class="fq-insight-box-head"><h3>开书策略洞见</h3><span>${escape(light.summary || '基于当前榜单样本实时计算')}</span></div>`
+          + (recs.length ? `<ol class="fq-advice-list">${recs.map((line, idx) => `<li><span class="fq-advice-num">${String(idx + 1).padStart(2, '0')}</span><span>${escape(line)}</span></li>`).join('')}</ol>` : '<p class="fq-cockpit-pending">当前样本量较少，继续加载更多作品后生成细分建议。</p>')
+          + `</div>`
+          + `<div class="fq-insight-box"><div class="fq-insight-box-head"><h3>冷启动策略组与黑马代表</h3><span>按实采样本统计</span></div>`
+          + (pools.length ? `<div class="fq-pool-list">${pools.map((p) => `<span class="fq-pool-chip">${escape(p.label)} <strong>${escape(fqRatioText(p.share, 0))}</strong> (${Number(p.count || 0)}本)</span>`).join('')}</div>` : '<p class="fq-cockpit-pending">当前样本暂未披露冷启动分组。</p>')
+          + (topHorses.length ? `<div class="fq-horse-list"><span class="fq-horse-label">榜内黑马代表（点击定位作品）</span>${topHorses.map((h) => `<button type="button" class="fq-horse-btn" data-action="fq-focus-book" data-book="${escape(h.book_id)}"><span class="fq-horse-title">${Number.isFinite(h.rank) ? `原榜 #${h.rank} ` : ''}《${escape(h.title)}》</span><span class="fq-horse-meta">${[h.author_level ? h.author_level + (h.author_book_count != null ? `·${h.author_book_count}本` : '') : '', h.dhrs_score != null ? `黑马 ${Number(h.dhrs_score).toFixed(1)}` : '', h.read_to_shelf_rate != null ? `转化 ${fqRatioText(h.read_to_shelf_rate)}` : ''].filter(Boolean).map(escape).join(' · ')}</span></button>`).join('')}</div>` : '')
+          + `</div></div></div>`;
+      }
+    }
+    return `<section id="fanqie-insight-dashboard" class="fq-cockpit${fqCockpitCollapsed ? ' is-collapsed' : ''}" aria-label="番茄赛道量化洞见看板"><div class="fq-cockpit-head"><div class="fq-cockpit-title-group"><strong class="fq-cockpit-title">番茄赛道开书洞见</strong>${statusBadge}<span class="fq-cockpit-meta">${escape(metaText)}</span></div><button type="button" class="fq-cockpit-toggle" data-action="toggle-fq-cockpit" aria-expanded="${!fqCockpitCollapsed}">${fqCockpitCollapsed ? '展开洞见 ⌄' : '收起洞见 ⌃'}</button></div>${content}</section>`;
+  }
+  function renderFanqieQuickBar() {
+    const f = view().filters || {};
+    const activeFilter = f.fanqie_filter || 'all';
+    const activeSort = f.sort || 'source';
+    if (!hasBoardTelemetry(snapshot) && activeFilter === 'all' && !FANQIE_SORT_KEYS.has(activeSort)) return '';
+    const base = baseFilteredBooks(snapshot?.books || [], f);
+    const counts = {
+      all: base.length,
+      dark_horse: base.filter((b) => matchesFanqieFilter(b, 'dark_horse')).length,
+      newcomer: base.filter((b) => matchesFanqieFilter(b, 'newcomer')).length,
+      mainstream_pool: base.filter((b) => matchesFanqieFilter(b, 'mainstream_pool')).length,
+      high_audio: base.filter((b) => matchesFanqieFilter(b, 'high_audio')).length,
+    };
+    const isRankSort = !activeSort || activeSort === 'source' || activeSort === 'rank' || activeSort === 'rank_asc';
+    return `<div id="fanqie-quick-controls" class="fq-quick-bar" role="region" aria-label="番茄深度筛选与排序">`
+      + `<div class="fq-quick-row"><span class="fq-quick-label">快捷筛选</span>${FANQIE_FILTER_OPTIONS.map(([key, label]) => `<button type="button" class="fq-pill is-filter" data-action="fq-filter" data-filter="${key}" aria-pressed="${activeFilter === key}"><span>${escape(label)}</span><span class="fq-pill-count">${counts[key] ?? 0}</span></button>`).join('')}</div>`
+      + `<div class="fq-quick-row"><span class="fq-quick-label">深度排序</span>${FANQIE_SORT_OPTIONS.map(([key, label]) => {
+        const pressed = key === 'source' ? isRankSort : activeSort === key;
+        return `<button type="button" class="fq-pill is-sort" data-action="fq-sort" data-sort="${key}" aria-pressed="${pressed}">${escape(label)}</button>`;
+      }).join('')}</div></div>`;
+  }
+  function fqRiskTagClass(t) {
+    const code = String(t?.risk_level_code || '');
+    const label = String(t?.risk_level || '');
+    if (['5','6'].includes(code) || /高风险|限流|不予分发|屏蔽|冻结/.test(label)) return ' tag-risk-danger';
+    if (code === '4' || /特例|中风险|观察/.test(label)) return ' tag-risk-warn';
+    return '';
+  }
+  function fqAuthorBadgeText(t) {
+    const lv = t?.author_level ? String(t.author_level).trim() : '';
+    const cnt = t?.author_book_count !== null && t?.author_book_count !== undefined && Number.isFinite(Number(t.author_book_count))
+      ? `开书${Math.round(Number(t.author_book_count))}本` : '';
+    return [lv, cnt].filter(Boolean).join(' · ');
+  }
+  function renderBookTelemetryStrip(book) {
+    if (!isFanqieTelemetryBoard(snapshot) || !hasBookTelemetry(book)) return '';
+    const t = book.telemetry;
+    const row1 = [
+      ['评分', fqScoreText(t.score)],
+      ['催更', fqCountText(t.urge_count, {integerOnly: true})],
+      ['14天在读', fqCountText(t.read_count_14d)],
+      ['30天在读', fqCountText(t.read_count_30d)],
+      ['14天书架', fqCountText(t.shelf_count_14d)],
+      ['累计书架', fqCountText(t.shelf_count)],
+      ['累计点击', fqCountText(t.click_count)],
+    ].map(([label, val]) => `<span class="fq-tel-item">${label}<strong>${escape(val)}</strong></span>`).join('');
+    const tags = [];
+    if (t.is_dark_horse) {
+      const scoreSuffix = t.dhrs_score != null && Number.isFinite(Number(t.dhrs_score)) ? ` ${Number(t.dhrs_score).toFixed(1)}` : '';
+      tags.push(`<span class="fq-tel-tag tag-dark-horse">潜力黑马${escape(scoreSuffix)}</span>`);
+    }
+    if (t.ip_adaptation) tags.push('<span class="fq-tel-tag tag-ip">IP改编</span>');
+    const authorText = fqAuthorBadgeText(t);
+    if (authorText) tags.push(`<span class="fq-tel-tag">${escape(authorText)}</span>`);
+    if (t.cold_start_group) {
+      const auditTitle = t.cold_start_audit ? ` title="冷启动审核：${escape(t.cold_start_audit)}"` : '';
+      tags.push(`<span class="fq-tel-tag${t.is_mainstream_pool ? ' tag-mainstream' : ''}"${auditTitle}>冷启动：${escape(t.cold_start_group)}</span>`);
+    }
+    if (t.risk_level) {
+      tags.push(`<span class="fq-tel-tag${fqRiskTagClass(t)}">风险：${escape(t.risk_level)}</span>`);
+    }
+    const row2Metrics = [
+      ['点评', fqCountText(t.comment_count)],
+      ['14天在听', fqCountText(t.listen_count_14d)],
+      ['30天在听', fqCountText(t.listen_count_30d)],
+    ];
+    if (t.read_to_shelf_rate != null && Number.isFinite(Number(t.read_to_shelf_rate))) {
+      row2Metrics.push(['读架转化', fqRatioText(t.read_to_shelf_rate)]);
+    }
+    const row2Items = row2Metrics.map(([label, val]) => `<span class="fq-tel-item">${label}<strong>${escape(val)}</strong></span>`).join('');
+    return `<span class="fq-telemetry-strip"><span class="fq-tel-row">${row1}</span><span class="fq-tel-row">${tags.join('')}${row2Items}</span></span>`;
+  }
+  function renderDetailTelemetry(book) {
+    if (!isFanqieTelemetryBoard(snapshot) || !hasBookTelemetry(book)) return '';
+    const t = book.telemetry;
+    const badges = [];
+    if (t.is_dark_horse) badges.push(`<span class="fq-tel-tag tag-dark-horse">潜力黑马${t.dhrs_score != null && Number.isFinite(Number(t.dhrs_score)) ? ' · ' + Number(t.dhrs_score).toFixed(1) : ''}</span>`);
+    else if (t.dhrs_score != null && Number.isFinite(Number(t.dhrs_score))) badges.push(`<span class="fq-tel-tag">黑马指数 ${Number(t.dhrs_score).toFixed(1)}</span>`);
+    if (t.ip_adaptation) badges.push('<span class="fq-tel-tag tag-ip">IP改编已启动</span>');
+    if (t.is_newcomer) badges.push('<span class="fq-tel-tag tag-mainstream">新人突围</span>');
+    const cells = [
+      ['作品评分', t.score != null && Number.isFinite(Number(t.score)) && Number(t.score) > 0 ? `${Number(t.score).toFixed(1)} 分` : '—'],
+      ['催更人数', fqCountText(t.urge_count, {integerOnly: true})],
+      ['14天在读', fqCountText(t.read_count_14d)],
+      ['30天在读', fqCountText(t.read_count_30d)],
+      ['14天书架', fqCountText(t.shelf_count_14d)],
+      ['累计书架', fqCountText(t.shelf_count)],
+      ['累计点击', fqCountText(t.click_count)],
+      ['读架转化率', fqRatioText(t.read_to_shelf_rate)],
+      ['点评人数', fqCountText(t.comment_count)],
+      ['14天在听', fqCountText(t.listen_count_14d)],
+      ['30天在听', fqCountText(t.listen_count_30d)],
+      ['听书渗透率', fqRatioText(t.listen_ratio)],
+      ['作者等级', t.author_level ? String(t.author_level) : '—'],
+      ['作者开书本数', t.author_book_count != null && Number.isFinite(Number(t.author_book_count)) ? `${Math.round(Number(t.author_book_count))} 本` : '—'],
+      ['冷启动策略组', t.cold_start_group ? String(t.cold_start_group) : '—'],
+      ['冷启动审核', t.cold_start_audit ? String(t.cold_start_audit) : '—'],
+      ['风险等级', t.risk_level ? String(t.risk_level) : '—'],
+      ['IP改编标记', t.ip_adaptation ? '已启动' : '未标记'],
+    ];
+    return `<section class="fq-detail-panel" aria-label="番茄深度指标"><div class="fq-detail-head"><h3>番茄深度指标</h3>${badges.length ? `<div class="fq-detail-badges">${badges.join('')}</div>` : ''}</div><dl class="fq-detail-grid">${cells.map(([label, val]) => `<div class="fq-detail-cell"><dt>${escape(label)}</dt><dd>${escape(val)}</dd></div>`).join('')}</dl></section>`;
+  }
   function renderToolbar() {
     const f = view().filters || {};
     const rankLabel=isRecommendation()?'推荐顺序':usesSourcePositions(snapshot)?'来源位置':'原榜名次';
     const searchLabel=isDrama()?'搜索剧名或简介':'搜索书名、作者或简介';
-    return `<form id="search-form" class="toolbar" role="search"><label class="search"><span aria-hidden="true">⌕</span><input id="query" type="search" name="query" aria-label="${searchLabel}" placeholder="${searchLabel}" value="${escape(f.query || '')}" autocomplete="off"></label><select id="sort" aria-label="作品排序"><option value="source" ${(!f.sort||f.sort==='source')?'selected':''}>原始顺序</option><option value="rank" ${['rank','rank_asc'].includes(f.sort)?'selected':''}>${rankLabel} ↑</option><option value="rank_desc" ${f.sort==='rank_desc'?'selected':''}>${rankLabel} ↓</option><option value="title" ${f.sort==='title'?'selected':''}>${isDrama()?'剧名':'书名'}排序</option></select><label class="checkbox-label"><input id="favorites-filter" type="checkbox" ${f.favorites?'checked':''}>只看收藏</label></form>`;
+    const fqExtraSorts = hasBoardTelemetry(snapshot) || FANQIE_SORT_KEYS.has(f.sort)
+      ? FANQIE_SORT_OPTIONS.filter(([k]) => k !== 'source').map(([k, label]) => `<option value="${k}" ${f.sort===k?'selected':''}>${escape(label)} ↓</option>`).join('')
+      : '';
+    return `<form id="search-form" class="toolbar" role="search"><label class="search"><span aria-hidden="true">⌕</span><input id="query" type="search" name="query" aria-label="${searchLabel}" placeholder="${searchLabel}" value="${escape(f.query || '')}" autocomplete="off"></label><select id="sort" aria-label="作品排序"><option value="source" ${(!f.sort||f.sort==='source')?'selected':''}>原始顺序</option><option value="rank" ${['rank','rank_asc'].includes(f.sort)?'selected':''}>${rankLabel} ↑</option><option value="rank_desc" ${f.sort==='rank_desc'?'selected':''}>${rankLabel} ↓</option>${fqExtraSorts}<option value="title" ${f.sort==='title'?'selected':''}>${isDrama()?'剧名':'书名'}排序</option></select><label class="checkbox-label"><input id="favorites-filter" type="checkbox" ${f.favorites?'checked':''}>只看收藏</label></form>`;
   }
   function hasOpeningReader(platform){return ['fanqie','qidian','ciweimao'].includes(platform);}
   function openingOnly(platform){return ['qidian','ciweimao'].includes(platform);}
@@ -1029,7 +1354,7 @@
     if (!b) return '<aside class="detail" aria-label="作品详情">'+empty('选一本，进一步了解','点击左侧作品，查看简介和准确的榜单位置。','','▤','compact')+'</aside>';
     const position = visible.findIndex((x) => x.id === b.id)+1, url = safeURL(b.url), metrics = Array.isArray(b.metrics) ? b.metrics : [];
     const reports = state.reports.filter((r) => r.book_id === b.id && (!r.platform || r.platform === snapshot.platform));
-    return `<aside class="detail" aria-label="作品详情" data-book="${escape(b.id)}" data-snapshot="${escape(snapshot.id)}"><div class="detail-top"><span>已选中的作品</span><button class="favorite-button" data-action="favorite" data-book="${escape(b.id)}" aria-pressed="${favorite(b)}">${favorite(b)?'♥ 已收藏':'♡ 收藏'}</button></div>${cover(b,true)}<h2>${escape(b.title)}</h2><p class="author">${escape(b.author || (omitMissingAuthor()?'':'作者未提供'))}${b.status?' · '+escape(b.status):''}</p><div class="positions"><span>${position?'列表第 '+position+' '+itemUnit():'已被当前筛选隐藏'}</span>${snapshot.platform!=='heiyan' && Number.isFinite(b.rank)?`<span class="original">${b.rank_semantics==='source_list_position'?`来源${isRecommendation()?'推荐':'列表'}第 ${b.rank} ${itemUnit()}`:`${mode()==='overseas'?'来源榜单':'原榜'}第 ${b.rank} 名`}</span>`:''}</div>${mode()==='overseas' && membership.allowed?`<div class="translation-card"><span class="translation-mark" aria-hidden="true">译</span><div><strong>回 WorkBuddy 说“翻译这本”</strong><p>翻译所选作品的英文书名与简介。</p><button class="button secondary small" data-action="translation-context">复制翻译请求</button></div></div>`:''}<p class="summary">${escape(b.summary || '本次来源未提供简介，可在作品原页查看。')}</p>${metrics.length?`<div class="metrics">${metrics.map((m)=>`<span>${escape(m.name)} <strong>${escape(m.value)}</strong>${escape(m.unit || '')}</span>`).join('')}</div>`:''}${['fanqie','qimao'].includes(snapshot.platform)?`<button class="book-trend-button" data-action="book-trend" data-book="${escape(b.id)}">查看追榜记录 <span aria-hidden="true">↗</span></button>`:''}<div class="detail-actions">${url?`<a class="source-link" href="${escape(url)}" target="_blank" rel="noopener noreferrer">打开作品原页 ↗</a>`:''}${hasOpeningReader(snapshot.platform)?'<button class="button primary small" data-action="catalog">目录与正文</button>':''}<button class="button secondary small" data-action="import-text">导入正文</button></div><p class="text-status">${escape(membership.can_read_history?'当前查看已保存资料，续费后恢复分析与正文获取。':mode()==='overseas'?'已选对象已保存，可回到 WorkBuddy 继续分析。':favoriteGuide(b))}</p>${renderTextAssets(b)}${reports.map((r)=>`<button class="report-item" data-action="report" data-id="${escape(r.id)}">▤ ${escape(r.title || '拆书报告')}<br><small>${escape(r.scope || '')}</small></button>`).join('')}</aside>`;
+    return `<aside class="detail" aria-label="作品详情" data-book="${escape(b.id)}" data-snapshot="${escape(snapshot.id)}"><div class="detail-top"><span>已选中的作品</span><button class="favorite-button" data-action="favorite" data-book="${escape(b.id)}" aria-pressed="${favorite(b)}">${favorite(b)?'♥ 已收藏':'♡ 收藏'}</button></div>${cover(b,true)}<h2>${escape(b.title)}</h2><p class="author">${escape(b.author || (omitMissingAuthor()?'':'作者未提供'))}${b.status?' · '+escape(b.status):''}</p><div class="positions"><span>${position?'列表第 '+position+' '+itemUnit():'已被当前筛选隐藏'}</span>${snapshot.platform!=='heiyan' && Number.isFinite(b.rank)?`<span class="original">${b.rank_semantics==='source_list_position'?`来源${isRecommendation()?'推荐':'列表'}第 ${b.rank} ${itemUnit()}`:`${mode()==='overseas'?'来源榜单':'原榜'}第 ${b.rank} 名`}</span>`:''}</div>${mode()==='overseas' && membership.allowed?`<div class="translation-card"><span class="translation-mark" aria-hidden="true">译</span><div><strong>回 WorkBuddy 说“翻译这本”</strong><p>翻译所选作品的英文书名与简介。</p><button class="button secondary small" data-action="translation-context">复制翻译请求</button></div></div>`:''}<p class="summary">${escape(b.summary || '本次来源未提供简介，可在作品原页查看。')}</p>${metrics.length?`<div class="metrics">${metrics.map((m)=>`<span>${escape(m.name)} <strong>${escape(m.value)}</strong>${escape(m.unit || '')}</span>`).join('')}</div>`:''}${renderDetailTelemetry(b)}${['fanqie','qimao'].includes(snapshot.platform)?`<button class="book-trend-button" data-action="book-trend" data-book="${escape(b.id)}">查看追榜记录 <span aria-hidden="true">↗</span></button>`:''}<div class="detail-actions">${url?`<a class="source-link" href="${escape(url)}" target="_blank" rel="noopener noreferrer">打开作品原页 ↗</a>`:''}${hasOpeningReader(snapshot.platform)?'<button class="button primary small" data-action="catalog">目录与正文</button>':''}<button class="button secondary small" data-action="import-text">导入正文</button></div><p class="text-status">${escape(membership.can_read_history?'当前查看已保存资料，续费后恢复分析与正文获取。':mode()==='overseas'?'已选对象已保存，可回到 WorkBuddy 继续分析。':favoriteGuide(b))}</p>${renderTextAssets(b)}${reports.map((r)=>`<button class="report-item" data-action="report" data-id="${escape(r.id)}">▤ ${escape(r.title || '拆书报告')}<br><small>${escape(r.scope || '')}</small></button>`).join('')}</aside>`;
   }
   function empty(title,text,actions='',symbol='▤',extra='') { return `<div class="empty ${extra}"><div class="empty-symbol" aria-hidden="true">${symbol}</div><h2>${escape(title)}</h2><p>${escape(text)}</p>${actions?`<div class="actions">${actions}</div>`:''}</div>`; }
   function heiyanBooklistCard(compact=false){
@@ -1515,6 +1840,7 @@
   }
   async function dispatch(el) {
     const a=el.dataset.action,epoch=accountEpoch;
+    if(a==='close-upgrade-notice'){const un=$('#upgrade-notice');if(un){un.open=false;$('#upgrade-notice-trigger')?.setAttribute('aria-expanded','false');$('#upgrade-notice-trigger')?.focus();}return;}
     if(a==='dismiss-notice'){$('#notice').hidden=true;return;}
     if(a==='close-dialog'){$('#dialog').close();return;}
     if(a==='membership-connect'){await connectMembership();return;}
@@ -1577,6 +1903,30 @@
     if(a==='overview-retry'){await loadOverview();await refreshOverview(false);return;}
     if(a==='load-more'){await loadMoreBooks();return;}
     if(a==='select-book'){await updateView({selected_id:el.dataset.book});return;}
+    if(a==='toggle-fq-cockpit'){
+      fqCockpitCollapsed=!fqCockpitCollapsed;
+      try{window.localStorage.setItem(FQ_COCKPIT_COLLAPSED_KEY,fqCockpitCollapsed?'1':'0');}catch{}
+      render();
+      return;
+    }
+    if(a==='fq-filter'){
+      const nextFilter=el.dataset.filter || 'all';
+      const currentFilters={...(view().filters || {})};
+      if(nextFilter==='all')delete currentFilters.fanqie_filter;
+      else currentFilters.fanqie_filter=nextFilter;
+      await updateView({filters:currentFilters,page:1});
+      return;
+    }
+    if(a==='fq-sort'){
+      const nextSort=el.dataset.sort || 'source';
+      const currentFilters={...(view().filters || {}),sort:nextSort};
+      await updateView({filters:currentFilters,page:1});
+      return;
+    }
+    if(a==='fq-focus-book'){
+      await updateView({selected_id:el.dataset.book});
+      return;
+    }
     if(a==='page'){await updateView({page:Number(el.dataset.page)});return;}
     if(a==='clear-filters'){await updateView({filters:{query:'',sort:'source',favorites:false},page:1});return;}
     if(a==='favorite') { const b=snapshot.books.find(x=>x.id===el.dataset.book);await api('/api/favorite',{snapshot_id:snapshot.id,book_id:b.id,enabled:!favorite(b)}); await refresh();return; }
@@ -1742,5 +2092,42 @@
     callbackNotice='已取消这次官网授权。资料未改变，需要时可重新连接发糕账号。';
     callbackURL.searchParams.delete('authorization');window.history.replaceState(null,'',callbackURL.pathname+callbackURL.search+callbackURL.hash);
   }
+  (function bindUpgradeNotice(){
+    const noticeEl=$('#upgrade-notice'), trigger=$('#upgrade-notice-trigger'), dot=$('#upgrade-notice-dot');
+    if(!noticeEl || !trigger)return;
+    const isRead=()=>{try{return window.localStorage.getItem(UPGRADE_NOTICE_KEY)==='1';}catch{return false;}};
+    const markRead=()=>{if(dot)dot.hidden=true;try{window.localStorage.setItem(UPGRADE_NOTICE_KEY,'1');}catch{}};
+    const syncDot=()=>{if(dot)dot.hidden=isRead();};
+    const syncExpanded=()=>trigger.setAttribute('aria-expanded',String(noticeEl.open));
+    const close=()=>{noticeEl.open=false;syncExpanded();};
+    syncDot();
+    syncExpanded();
+    trigger.addEventListener('click',()=>{if(!noticeEl.open)markRead();});
+    noticeEl.addEventListener('toggle',()=>{
+      syncExpanded();
+      if(!noticeEl.open)return;
+      const ap=$('#appearance-picker');
+      if(ap?.open){ap.open=false;ap.querySelector('summary')?.setAttribute('aria-expanded','false');}
+      markRead();
+    });
+    $('#appearance-picker')?.addEventListener('toggle',()=>{
+      if($('#appearance-picker')?.open && noticeEl.open)close();
+    });
+    noticeEl.addEventListener('keydown',event=>{
+      if(event.key!=='Escape' || !noticeEl.open)return;
+      event.preventDefault();event.stopPropagation();close();trigger.focus();
+    });
+    document.addEventListener('pointerdown',event=>{
+      if(noticeEl.open && !noticeEl.contains(event.target))close();
+    });
+    noticeEl.addEventListener('focusout',event=>{
+      if(event.relatedTarget && !noticeEl.contains(event.relatedTarget))close();
+      else if(!event.relatedTarget)window.setTimeout(()=>{if(!noticeEl.contains(document.activeElement))close();},0);
+    });
+    window.addEventListener('storage',event=>{
+      if(event.key!==null && event.key!==UPGRADE_NOTICE_KEY)return;
+      syncDot();
+    });
+  })();
   renderMembership();checkMembership().catch(()=>{});
 })();

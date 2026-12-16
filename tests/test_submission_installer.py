@@ -211,6 +211,8 @@ class SubmissionInstallerTests(unittest.TestCase):
             executable.parent.mkdir(parents=True)
             shutil.copyfile("/bin/sleep", executable)
             executable.chmod(0o700)
+            subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(executable)],
+                           capture_output=True, check=True)
         # This file represents a stale PID hint. The decision uses the OS instead.
         (first / "stale.pid").write_text("1")
         self.assertFalse(installer.mac_component_in_use(first))

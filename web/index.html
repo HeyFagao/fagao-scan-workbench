@@ -20,6 +20,39 @@
     </a>
     <div class="top-links">
       <a class="button secondary submission-entry" href="/submissions.html">小说投稿</a>
+      <details id="upgrade-notice" class="upgrade-notice">
+        <summary id="upgrade-notice-trigger" class="upgrade-notice-trigger" aria-label="升级公告" aria-expanded="false" aria-controls="upgrade-notice-panel">
+          <svg class="upgrade-notice-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M18 8.5a6 6 0 1 0-12 0c0 6.5-2.6 8-2.6 8h17.2S18 15 18 8.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M10 19.5a2.2 2.2 0 0 0 4 0" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          <span>升级公告</span>
+          <span id="upgrade-notice-dot" class="upgrade-notice-dot" aria-label="未读升级公告"></span>
+        </summary>
+        <div id="upgrade-notice-panel" class="upgrade-notice-panel" role="region" aria-labelledby="upgrade-notice-title">
+          <div class="upgrade-notice-head">
+            <span class="upgrade-notice-kicker">功能更新 · 0.7.0-dev.21</span>
+            <button type="button" class="upgrade-notice-close" data-action="close-upgrade-notice" aria-label="收起升级公告">×</button>
+          </div>
+          <h2 id="upgrade-notice-title">发糕扫榜工作台全面升级啦！现已支持查看番茄深度数据与开书洞见</h2>
+          <p class="upgrade-notice-lead">本次升级为番茄榜单带来完整的深度指标与实时赛道量化看板，所有计算均在本地完成，你原有的收藏、历史记录与正文资料完整保留。</p>
+          <div class="upgrade-notice-items">
+            <div class="upgrade-notice-item">
+              <strong>16 项番茄核心数据直出</strong>
+              <p>单书列表与详情栏新增评分、催更、14天与30天在读、14天与累计书架、累计点击、点评人数、14天与30天在听、作者等级与开书本数、冷启动策略组、冷启动审核状态、风险等级及 IP 改编标记。</p>
+            </div>
+            <div class="upgrade-notice-item">
+              <strong>实时赛道量化洞见看板</strong>
+              <p>番茄榜单顶部支持查看赛道热度与拥挤度状态灯、新人突围率、14天在读中位数、平均读架转化率、听书渗透率、潜力黑马本数与直白的开书切入建议。</p>
+            </div>
+            <div class="upgrade-notice-item">
+              <strong>快捷黑马筛选与多维排序</strong>
+              <p>一键切换「潜力黑马」「新人突围」「主流冷启动组」「高听书盘」，支持按 14天在读、14天书架、催更数、黑马指数、读架转化率排序，并清晰保留每本书的原榜名次。</p>
+            </div>
+          </div>
+          <div class="upgrade-notice-foot">
+            <span>前往左侧「番茄小说」榜单即可查看</span>
+            <button type="button" class="button secondary small" data-action="close-upgrade-notice">知道了</button>
+          </div>
+        </div>
+      </details>
       <details id="appearance-picker" class="appearance-picker">
         <summary class="appearance-trigger" aria-label="外观，当前跟随系统" aria-expanded="false" aria-controls="appearance-panel">
           <svg class="appearance-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="1.6"/><path d="M12 4a8 8 0 0 1 0 16V4Z" fill="currentColor"/></svg>

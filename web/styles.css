@@ -152,7 +152,7 @@ body { margin: 0; min-width: 300px; min-height: 100vh; background: var(--canvas)
 button, input, select, textarea { font: inherit; color: inherit; }
 button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
 button, a { touch-action: manipulation; }
-button { border: 0; background: none; cursor: pointer; }
+button { -webkit-appearance: none; appearance: none; border: 0; background: none; cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: .46; }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 a { color: var(--rose); text-decoration: none; }
@@ -755,3 +755,149 @@ dialog[data-kind="text"],dialog[data-kind="insights"]{width:min(850px,calc(100vw
   .trend-summary strong { font-size: 19px; }
   .daily-title-actions { gap: 6px; }
 }
+
+/* v0.7.0-dev.21: Top-right upgrade announcement & Fanqie deep telemetry + track insights across all 4 themes. */
+:root {
+  --status-green-bg: #eef7f3;
+  --status-green-border: #c5e0d5;
+  --status-amber-bg: #fbf5ee;
+  --status-amber-border: var(--warning-border);
+  --status-red-bg: #fcf2f2;
+  --status-red-border: var(--danger-border);
+}
+:root[data-theme="eye-care"] {
+  --status-green-bg: #e2ece1;
+  --status-green-border: #b7ceb8;
+  --status-amber-bg: #eee7d6;
+  --status-amber-border: var(--warning-border);
+  --status-red-bg: #eee0db;
+  --status-red-border: var(--danger-border);
+}
+:root[data-theme="dark"] {
+  --status-green-bg: #1e332d;
+  --status-green-border: #355c50;
+  --status-amber-bg: #332b20;
+  --status-amber-border: var(--warning-border);
+  --status-red-bg: #362325;
+  --status-red-border: var(--danger-border);
+}
+
+.top-links { gap: 12px 18px; }
+.upgrade-notice { position: relative; flex-shrink: 0; z-index: 32; }
+.upgrade-notice-trigger { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 37px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 7px; color: var(--text-secondary); background: var(--surface); font-size: 12px; line-height: 1.5; list-style: none; cursor: pointer; user-select: none; transition: border-color .15s, background .15s, color .15s; }
+.upgrade-notice-trigger::-webkit-details-marker { display: none; }
+.upgrade-notice-trigger:hover, .upgrade-notice[open] .upgrade-notice-trigger { color: var(--ink); border-color: var(--border-strong); background: var(--surface-hover); }
+.upgrade-notice-trigger:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.upgrade-notice-icon { display: block; width: 16px; height: 16px; flex-shrink: 0; color: var(--rose); }
+.upgrade-notice-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--rose); flex-shrink: 0; box-shadow: 0 0 0 2px var(--surface); }
+.upgrade-notice-panel { position: absolute; top: calc(100% + 9px); right: 0; width: 416px; max-width: calc(100vw - 32px); padding: 18px 20px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: 0 14px 42px var(--shadow-dialog); text-align: left; }
+.upgrade-notice-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.upgrade-notice-kicker { display: inline-flex; align-items: center; padding: 2px 8px; border: 1px solid var(--brand-border); border-radius: 4px; background: var(--brand-surface); color: var(--brand-text); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.upgrade-notice-close { min-height: 26px; padding: 0 4px; color: var(--muted); font-size: 20px; line-height: 1; }
+.upgrade-notice-close:hover { color: var(--ink); }
+.upgrade-notice-panel h2 { font-size: 15px; font-weight: 600; line-height: 1.55; color: var(--ink); }
+.upgrade-notice-lead { margin-top: 8px; color: var(--text-secondary); font-size: 12px; line-height: 1.75; }
+.upgrade-notice-items { display: flex; flex-direction: column; gap: 10px; margin-top: 13px; padding-top: 12px; border-top: 1px solid var(--line); }
+.upgrade-notice-item { padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-muted); }
+.upgrade-notice-item strong { display: block; font-size: 12px; font-weight: 600; color: var(--ink); }
+.upgrade-notice-item p { margin-top: 4px; font-size: 11.5px; line-height: 1.7; color: var(--text-secondary); }
+.upgrade-notice-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); }
+
+/* Fanqie Real-Time Deterministic Track Insight Dashboard */
+.fq-cockpit { margin: 14px 0 4px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); overflow: hidden; }
+.fq-cockpit-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; padding: 12px 16px; background: var(--surface-muted); border-bottom: 1px solid var(--line); }
+.fq-cockpit.is-collapsed .fq-cockpit-head { border-bottom: 0; }
+.fq-cockpit-title-group { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; min-width: 0; }
+.fq-cockpit-title { font-size: 13.5px; font-weight: 600; color: var(--ink); }
+.fq-cockpit-meta { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fq-traffic-pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); font-size: 11px; font-weight: 500; line-height: 1.5; background: var(--surface); color: var(--text-secondary); }
+.fq-traffic-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+.fq-traffic-pill.level-green { background: var(--status-green-bg); border-color: var(--status-green-border); color: var(--success); }
+.fq-traffic-pill.level-amber { background: var(--status-amber-bg); border-color: var(--status-amber-border); color: var(--warning); }
+.fq-traffic-pill.level-red { background: var(--status-red-bg); border-color: var(--status-red-border); color: var(--danger); }
+.fq-cockpit-toggle { -webkit-appearance: none; appearance: none; display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--text-secondary); font-size: 11px; }
+.fq-cockpit-toggle:hover { color: var(--ink); border-color: var(--border-strong); background: var(--surface-hover); }
+.fq-cockpit-body { padding: 14px 16px 15px; }
+.fq-cockpit-pending { font-size: 12px; line-height: 1.8; color: var(--text-secondary); }
+.fq-kpi-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 6px; background: var(--surface); padding: 12px 0; }
+.fq-kpi-cell { padding: 0 14px; min-width: 0; }
+.fq-kpi-cell + .fq-kpi-cell { border-left: 1px solid var(--line); }
+.fq-kpi-label { display: block; font-size: 11px; color: var(--chart-label); line-height: 1.4; }
+.fq-kpi-value { display: block; margin-top: 5px; font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: -.02em; color: var(--chart-heading); font-variant-numeric: tabular-nums; }
+.fq-kpi-sub { display: block; margin-top: 4px; font-size: 10.5px; line-height: 1.5; color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.fq-insight-split { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 14px; margin-top: 13px; }
+.fq-insight-box { padding: 12px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); min-width: 0; }
+.fq-insight-box-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 9px; }
+.fq-insight-box-head h3 { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.fq-insight-box-head span { font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fq-advice-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
+.fq-advice-list li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 7px; align-items: baseline; font-size: 12px; line-height: 1.7; color: var(--text-secondary); }
+.fq-advice-num { font-size: 10.5px; font-weight: 600; color: var(--rose); font-variant-numeric: tabular-nums; }
+.fq-pool-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.fq-pool-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-muted); font-size: 11px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.fq-pool-chip strong { color: var(--ink); font-weight: 500; }
+.fq-horse-list { display: flex; flex-direction: column; gap: 5px; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); }
+.fq-horse-label { font-size: 10.5px; color: var(--muted); margin-bottom: 1px; }
+.fq-horse-btn { -webkit-appearance: none; appearance: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 4px 6px; border-radius: 4px; text-align: left; font-size: 11.5px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.fq-horse-btn:hover { background: var(--surface-hover); color: var(--rose); }
+.fq-horse-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.fq-horse-meta { flex-shrink: 0; font-size: 11px; color: var(--muted); }
+
+/* Fanqie Quick Filter & Sort Capsule Bar */
+.fq-quick-bar { display: flex; flex-direction: column; gap: 9px; padding: 12px 0; border-bottom: 1px solid var(--line); background: var(--surface); }
+.fq-quick-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+.fq-quick-label { font-size: 11px; color: var(--muted); margin-right: 4px; flex-shrink: 0; }
+.fq-pill { -webkit-appearance: none; appearance: none; display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--text-secondary); font-size: 11.5px; line-height: 1.4; font-variant-numeric: tabular-nums; transition: border-color .12s, background .12s, color .12s; }
+.fq-pill:hover:not(:disabled) { color: var(--ink); border-color: var(--border-strong); background: var(--surface-hover); }
+.fq-pill-count { font-size: 10.5px; color: var(--muted); }
+.fq-pill.is-filter[aria-pressed="true"] { border-color: var(--rose); background: var(--rose-light); color: var(--rose); font-weight: 500; }
+.fq-pill.is-filter[aria-pressed="true"] .fq-pill-count { color: var(--rose); }
+.fq-pill.is-sort[aria-pressed="true"] { border-color: var(--border-strong); background: var(--chart-selected); color: var(--chart-link); font-weight: 500; }
+.list-key .fq-order-hint { margin-left: 8px; font-style: normal; color: var(--rose); font-size: 11px; }
+
+/* Fanqie Per-Book Card Two-Row Deep Telemetry Strip */
+.book-row.fq-book-row { grid-template-columns: 24px 72px minmax(0, 1fr) 56px; }
+.rank-origin { display: block; font-size: 10px; color: var(--muted); font-weight: 400; line-height: 1.3; margin-bottom: 1px; }
+.book-row[aria-pressed=true] .rank-origin { color: var(--rose); }
+.fq-telemetry-strip { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); min-width: 0; }
+.fq-tel-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; line-height: 1.5; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fq-tel-item { white-space: nowrap; }
+.fq-tel-item strong { color: var(--ink); font-weight: 500; margin-left: 2px; }
+.fq-tel-tag { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 3px; background: var(--surface-muted); color: var(--text-secondary); font-size: 11px; line-height: 1.45; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.fq-tel-tag.tag-dark-horse { border-color: var(--rose); background: var(--rose-light); color: var(--rose); font-weight: 500; }
+.fq-tel-tag.tag-ip { border-color: var(--brand-border); background: var(--brand-surface); color: var(--brand-text); font-weight: 500; }
+.fq-tel-tag.tag-mainstream { border-color: var(--status-green-border); background: var(--status-green-bg); color: var(--success); }
+.fq-tel-tag.tag-risk-warn { border-color: var(--status-amber-border); background: var(--status-amber-bg); color: var(--warning); }
+.fq-tel-tag.tag-risk-danger { border-color: var(--status-red-border); background: var(--status-red-bg); color: var(--danger); }
+
+/* Fanqie Book Detail 16-Metric Breakdown Panel */
+.fq-detail-panel { margin-top: 18px; padding: 13px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-muted); }
+.fq-detail-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding-bottom: 9px; margin-bottom: 10px; border-bottom: 1px solid var(--line); }
+.fq-detail-head h3 { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.fq-detail-badges { display: flex; flex-wrap: wrap; gap: 5px; }
+.fq-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin: 0; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.fq-detail-cell { min-width: 0; }
+.fq-detail-cell dt { color: var(--muted); font-size: 10.5px; line-height: 1.4; }
+.fq-detail-cell dd { margin: 2px 0 0; color: var(--ink); font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
+
+@media (max-width: 1200px) {
+  .book-row.fq-book-row { grid-template-columns: 22px 72px minmax(0, 1fr) 52px; }
+  .fq-kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 12px; }
+  .fq-kpi-cell:nth-child(4) { border-left: 0; }
+}
+@media (max-width: 960px) {
+  .fq-insight-split { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .upgrade-notice-trigger { min-height: 36px; padding: 7px 10px; }
+  .upgrade-notice-panel { position: fixed; top: 84px; left: 16px; right: 16px; width: auto; max-width: none; max-height: calc(100vh - 104px); overflow-y: auto; }
+  .fq-cockpit-head, .fq-cockpit-body { padding: 11px 12px; }
+  .fq-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; }
+  .fq-kpi-cell:nth-child(3) { border-left: 0; }
+  .fq-kpi-cell:nth-child(4) { border-left: 1px solid var(--line); }
+  .fq-kpi-cell:nth-child(5) { border-left: 0; }
+  .book-row.fq-book-row { grid-template-columns: 18px 56px minmax(0, 1fr); }
+  .rank-origin { display: inline; margin-right: 3px; }
+  .fq-tel-row { gap: 4px 9px; font-size: 11px; }
+}
+@media (pointer: coarse) { .upgrade-notice-trigger { min-height: 40px; } }

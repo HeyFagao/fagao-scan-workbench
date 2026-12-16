@@ -66,6 +66,7 @@ print(json.dumps({'long': sorted(COLLECTORS), 'discovery': sorted(DISCOVERY)}))
     backend_checks = []
     for pattern in ("test_long_platform_flow.py", "test_*_rank.py", "test_discovery_flow.py",
                     "test_fanqie_recommend.py", "test_recommendation_runtime.py",
+                    "test_fanqie_telemetry_upgrade.py",
                     "test_insight_history_store.py", "test_ranking_trends.py", "test_zhihu_story_rank.py",
                     "test_credential_store.py", "test_membership_credential_sealing.py", "test_code_seal.py",
                     "test_integrity.py", "test_bootstrap_repair.py", "test_bootstrap.py", "test_launch.py"):
@@ -387,12 +388,12 @@ def verify_parent_upgrade(root, bootstrap, archive, archive_sha, repository, com
     """Use the candidate's unchanged published parent pointer, never a moving tag."""
     prior = json.loads((ROOT / "install-release.json").read_text(encoding="utf-8"))
     old = prior.get("source_commit", "")
-    need(prior.get("status") == "published" and prior.get("app_version") == "0.7.0-dev.19"
+    need(prior.get("status") == "published" and prior.get("app_version") == "0.7.0-dev.20"
          and prior.get("repository", "").lower() == repository.lower()
          and re.fullmatch(r"[a-f0-9]{40}", old) and old != commit
          and prior.get("source_archive_url") == f"https://codeload.github.com/{prior['repository']}/zip/{old}"
          and prior.get("installer_url") == f"https://raw.githubusercontent.com/{prior['repository']}/{old}/scripts/bootstrap.py",
-         "The candidate has no exact published dev19 parent pointer")
+         "The candidate has no exact published dev20 parent pointer")
     available = subprocess.run(["git", "cat-file", "-e", old + "^{commit}"], cwd=ROOT, capture_output=True)
     if available.returncode:
         subprocess.run(["git", "fetch", "--no-tags", "--depth=1", f"https://github.com/{repository}.git", old],
@@ -420,7 +421,7 @@ def verify_parent_upgrade(root, bootstrap, archive, archive_sha, repository, com
         need(code == 0 and previous.get("release_id") == old, "Published parent did not install")
         _, old_process, observed = installed_service(previous, data, port)
         services.append(old_process)
-        need(observed.get("version") == "0.7.0-dev.19", "Parent service version differs")
+        need(observed.get("version") == "0.7.0-dev.20", "Parent service version differs")
         sentinel = base / "parent-record-sentinels.json"
         record_probe(old_source, data, sentinel, create=True)
         old_receipt = sha(old_source / ".fagao-release.json")
@@ -439,7 +440,7 @@ def verify_parent_upgrade(root, bootstrap, archive, archive_sha, repository, com
              "Prepared parent upgrade did not finish")
         _, selected, observed = installed_service(upgraded, data, port)
         services.append(selected)
-        need(observed.get("version") == "0.7.0-dev.20" and seal_fingerprint(source) == prepared_seal,
+        need(observed.get("version") == "0.7.0-dev.21" and seal_fingerprint(source) == prepared_seal,
              "Completing the upgrade changed its prepared seal")
         need(json.loads(current.read_text(encoding="utf-8"))["release_id"] == commit
              and old_source.is_dir() and sha(old_source / ".fagao-release.json") == old_receipt,
@@ -449,7 +450,7 @@ def verify_parent_upgrade(root, bootstrap, archive, archive_sha, repository, com
                                  base / "upgraded fixed entry", allow_breakaway=False)
         need(code == 0 and entry.get("status") == "reused" and server_pid(data) == selected.pid,
              "Upgraded fixed entry did not reuse the selected service")
-        receipt["parent_upgrade"] = {"passed": True, "parent_version": "0.7.0-dev.19", "parent_source": old,
+        receipt["parent_upgrade"] = {"passed": True, "parent_version": "0.7.0-dev.20", "parent_source": old,
                                      "prepared_current_unchanged": True, "live_parent_preserved": True,
                                      "prepared_seal_preserved": True, "old_release_preserved": True,
                                      "record_ids_preserved": True, "fixed_entry_reused": True}

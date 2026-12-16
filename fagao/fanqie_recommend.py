@@ -253,7 +253,12 @@ def _read_page(category, limit, data_dir, progress):
         process.stdout.close()
 
 
+_ORIGINAL_READ_PAGE = _read_page
+
+
 def collect(options, progress=None, data_dir=None):
+    from . import fanqie_telemetry
+
     category = options.get('category') or '男生生活'
     limit = options.get('limit', 100)
     if (options.get('channel', '短篇') != '短篇' or options.get('board', '题材推荐') != '题材推荐'
@@ -264,5 +269,23 @@ def collect(options, progress=None, data_dir=None):
     payload = _read_page(category, limit, data_dir, progress)
     network.check_authorization()
     snapshot = parse_result(payload, category, limit)
+    allow_live = (
+        (_read_page is _ORIGINAL_READ_PAGE and options.get('telemetry') is not False)
+        or (options.get('telemetry') is True)
+    )
+    try:
+        fanqie_telemetry.enrich_fanqie_books(
+            snapshot['books'],
+            data_dir=data_dir,
+            with_extras=True,
+            cache_only=not allow_live,
+            timeout_sec=5.5,
+        )
+    except Exception as exc:
+        if network.is_authorization_error(exc):
+            raise
+    insights = fanqie_telemetry.build_fanqie_insights(snapshot)
+    if insights is not None:
+        snapshot['fanqie_insights'] = insights
     _notify_snapshot(progress, snapshot, False)
     return snapshot

@@ -394,6 +394,8 @@ def build_insights(snapshot, history_snapshots=()):
             efficiency.append({**_reference(ident, book), 'read_count': read_count, 'word_count': word_count,
                                'reads_per_10k_words': round(read_count * 10000 / word_count, 2)})
     efficiency.sort(key=lambda item: (-item['reads_per_10k_words'], item['rank'] or 10**9, item['book_id']))
+    from .fanqie_telemetry import build_fanqie_insights
+
     return {
         'snapshot_id': snapshot.get('id'), 'scope': _scope(snapshot), 'data_date': snapshot.get('data_date'),
         'sample': {'books': len(books), 'title_count': len(titles), 'read_count_books': len(reads),
@@ -403,6 +405,7 @@ def build_insights(snapshot, history_snapshots=()):
         'keywords': keywords[:20], 'title_patterns': patterns, 'efficiency': efficiency[:20],
         'changes': _changes(snapshot, history_snapshots, books),
         'trends': build_trends(snapshot, history_snapshots),
+        'fanqie_insights': build_fanqie_insights(snapshot),
         'methods': [
             '仅统计当前快照实际保存的作品；缺失指标不当作零，在读合计不是去重读者人数。',
             '标题关键词使用固定词表，按含该词的书名数量计数；句式使用明确文字规则，一本书可以命中多项，占比之和不必等于100%。',

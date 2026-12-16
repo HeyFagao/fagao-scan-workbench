@@ -891,7 +891,12 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/state': return store.state()
         if path=='/api/overview': return self._jobs._overview_data() if self._context is not None else self._jobs.overview()
         if path=='/api/context': return store.context()
-        if path.startswith('/api/snapshots/'): return store.snapshot(path.rsplit('/',1)[-1])
+        if path.startswith('/api/snapshots/'):
+            snap=store.snapshot(path.rsplit('/',1)[-1])
+            if snap.get('platform') in ('fanqie','fanqie_recommend') and 'fanqie_insights' not in snap:
+                from .fanqie_telemetry import build_fanqie_insights
+                snap={**snap,'fanqie_insights':build_fanqie_insights(snap)}
+            return snap
         if path.startswith('/api/reports/'): return store.report(path.rsplit('/',1)[-1])
         if path.startswith('/api/jobs/'): return store.job(path.rsplit('/',1)[-1])
         if path.startswith('/api/tasks/'): return store.task(path.rsplit('/',1)[-1])

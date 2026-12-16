@@ -320,6 +320,11 @@ class Store:
                 valid[-1]['source_position']=position
             if b.get('rank_semantics') in ('source_list_position','original_rank'):
                 valid[-1]['rank_semantics']=b['rank_semantics']
+            if 'telemetry' in b and isinstance(b['telemetry'],dict):
+                from .fanqie_telemetry import clean_persisted_telemetry
+                cleaned_tel=clean_persisted_telemetry(b['telemetry'],valid[-1])
+                if cleaned_tel is not None:
+                    valid[-1]['telemetry']=cleaned_tel
         warnings=data.get('warnings') or []
         if not isinstance(warnings,list): raise AppError('invalid_warnings','warnings 必须是字符串数组。')
         collected=data.get('collected_at')
@@ -357,9 +362,15 @@ class Store:
             value=value.strip()[:80]
             if value and value not in snap['categories']: snap['categories'].append(value)
             if len(snap['categories'])>=100: break
+        if platform in ('fanqie','fanqie_recommend') and (
+                isinstance(data.get('fanqie_insights'),dict) or any('telemetry' in item for item in valid)):
+            from .fanqie_telemetry import build_fanqie_insights
+            fanqie_ins=build_fanqie_insights(snap)
+            if fanqie_ins is not None:
+                snap['fanqie_insights']=fanqie_ins
         with self.connect() as c:
             c.execute('INSERT INTO snapshots VALUES (?,?,?)',(snap['id'],timestamp,dumps(snap)))
-            metadata={k:v for k,v in snap.items() if k not in ('books','categories')}
+            metadata={k:v for k,v in snap.items() if k not in ('books','categories','fanqie_insights')}
             c.execute('INSERT INTO snapshot_metadata VALUES (?,?,?)',(snap['id'],timestamp,dumps(metadata)))
         return snap
 
@@ -369,7 +380,7 @@ class Store:
         missing=c.execute('SELECT s.id,s.created_at,s.body FROM snapshots s LEFT JOIN snapshot_metadata m ON m.id=s.id WHERE m.id IS NULL').fetchall()
         for row in missing:
             source=json.loads(row['body'])
-            metadata={k:v for k,v in source.items() if k not in ('books','categories')}
+            metadata={k:v for k,v in source.items() if k not in ('books','categories','fanqie_insights')}
             c.execute('INSERT INTO snapshot_metadata VALUES (?,?,?)',(row['id'],row['created_at'],dumps(metadata)))
         return [json.loads(r[0]) for r in c.execute('SELECT m.body FROM snapshot_metadata m JOIN snapshots s ON s.id=m.id ORDER BY s.created_at DESC')]
 
@@ -412,11 +423,29 @@ class Store:
 
     def _ordered(self,c,snapshot,filters):
         books=snapshot['books']; query=filters.get('query','').casefold()
+        fq_filter=filters.get('fanqie_filter','all')
         favs={r[0] for r in c.execute('SELECT book_id FROM favorites WHERE platform=?',(snapshot['platform'],))}
-        result=[b for b in books if (not query or query in (' '.join([b['title'],b['author'],b['summary'],*b['tags']])).casefold()) and (not filters.get('favorites') or b['id'] in favs)]
-        if filters.get('sort')=='title': result.sort(key=lambda b:b['title'])
-        elif filters.get('sort')=='rank_desc': result.sort(key=lambda b:-(b['rank'] or 0))
-        elif filters.get('sort')=='source': pass
+        def match_fq(book):
+            if not fq_filter or fq_filter=='all': return True
+            tel=book.get('telemetry') if isinstance(book.get('telemetry'),dict) else {}
+            if fq_filter=='dark_horse': return bool(tel.get('is_dark_horse'))
+            if fq_filter=='newcomer': return bool(tel.get('is_newcomer'))
+            if fq_filter=='mainstream_pool': return bool(tel.get('is_mainstream_pool'))
+            if fq_filter=='high_audio': return bool(tel.get('is_high_audio'))
+            return True
+        result=[b for b in books if (not query or query in (' '.join([b['title'],b['author'],b['summary'],*b['tags']])).casefold()) and (not filters.get('favorites') or b['id'] in favs) and match_fq(b)]
+        sort_key=filters.get('sort')
+        tel_field={'read_14d':'read_count_14d','shelf_14d':'shelf_count_14d','urge_count':'urge_count','dhrs_score':'dhrs_score','read_to_shelf_rate':'read_to_shelf_rate'}.get(sort_key)
+        if sort_key=='title': result.sort(key=lambda b:b['title'])
+        elif sort_key=='rank_desc': result.sort(key=lambda b:-(b['rank'] or 0))
+        elif sort_key=='source': pass
+        elif tel_field:
+            def tel_order(b):
+                t=b.get('telemetry') if isinstance(b.get('telemetry'),dict) else {}
+                val=t.get(tel_field)
+                has_val=isinstance(val,(int,float)) and not isinstance(val,bool)
+                return (0 if has_val else 1, -float(val) if has_val else 0.0, b['rank'] if b['rank'] else 10000000)
+            result.sort(key=tel_order)
         else: result.sort(key=lambda b:b['rank'] if b['rank'] else 10000000)
         return [b['id'] for b in result]
 
@@ -438,8 +467,15 @@ class Store:
                 f=payload['filters']
                 if not isinstance(f,dict): raise AppError('invalid_filters','筛选条件不正确。')
                 sort=f.get('sort','rank')
-                if sort not in ('source','rank','rank_asc','rank_desc','title'): raise AppError('invalid_sort','排序条件不正确。')
-                view['filters']={'query':text(f.get('query'),200),'sort':sort,'favorites':bool(f.get('favorites'))}
+                if sort not in ('source','rank','rank_asc','rank_desc','title','read_14d','shelf_14d','urge_count','dhrs_score','read_to_shelf_rate'):
+                    raise AppError('invalid_sort','排序条件不正确。')
+                next_filters={'query':text(f.get('query'),200),'sort':sort,'favorites':bool(f.get('favorites'))}
+                if 'fanqie_filter' in f and f['fanqie_filter'] is not None:
+                    fq_f=str(f['fanqie_filter'])
+                    if fq_f not in ('all','dark_horse','newcomer','mainstream_pool','high_audio'):
+                        raise AppError('invalid_filters','番茄筛选条件不正确。')
+                    next_filters['fanqie_filter']=fq_f
+                view['filters']=next_filters
             try:
                 view['page']=max(1,int(payload.get('page',view['page'])))
                 view['page_size']=min(100,max(1,int(payload.get('page_size',view['page_size']))))
@@ -491,7 +527,7 @@ class Store:
         for row in c.execute('SELECT * FROM history ORDER BY id DESC LIMIT 2000'):
             s,b=referenced(row['snapshot_id'],row['book_id'])
             history.append({**dict(row),'title':b.get('title',''),'platform':s['platform'] if s else '', 'mode':s['mode'] if s else '', 'book':b})
-        return {'config':self._kv(c,'config',{}),'platforms':PLATFORMS,'snapshots':snapshots if full else [{k:v for k,v in s.items() if k not in ('books','categories')} for s in snapshots],'views':views,'active_mode':self._kv(c,'active_mode','long'),'favorites':fav,'history':history,'reports':[json.loads(r[0]) for r in c.execute('SELECT body FROM reports ORDER BY created_at DESC')],'texts':[json.loads(r[0]) for r in c.execute('SELECT body FROM texts ORDER BY created_at DESC')],'jobs':[json.loads(r[0]) for r in c.execute('SELECT body FROM jobs ORDER BY created_at DESC LIMIT 30')],'auth':self._kv(c,'auth',{}),'analysis_target':self._kv(c,'analysis_target')}
+        return {'config':self._kv(c,'config',{}),'platforms':PLATFORMS,'snapshots':snapshots if full else [{k:v for k,v in s.items() if k not in ('books','categories','fanqie_insights')} for s in snapshots],'views':views,'active_mode':self._kv(c,'active_mode','long'),'favorites':fav,'history':history,'reports':[json.loads(r[0]) for r in c.execute('SELECT body FROM reports ORDER BY created_at DESC')],'texts':[json.loads(r[0]) for r in c.execute('SELECT body FROM texts ORDER BY created_at DESC')],'jobs':[json.loads(r[0]) for r in c.execute('SELECT body FROM jobs ORDER BY created_at DESC LIMIT 30')],'auth':self._kv(c,'auth',{}),'analysis_target':self._kv(c,'analysis_target')}
 
     def state(self,full=False):
         with self.connect() as c: return self._state(c,full)
