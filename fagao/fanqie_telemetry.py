@@ -1926,26 +1926,8 @@ def build_fanqie_insights(snapshot: dict[str, Any] | None) -> dict[str, Any] | N
             unique_books.append(b)
 
     sample_count = len(unique_books)
-    evaluated: list[tuple[dict[str, Any], dict[str, Any]]] = []
-    telemetry_count = 0
 
-    for b in unique_books:
-        raw_tel = b.get("telemetry")
-        tel = compute_book_telemetry(raw_tel if isinstance(raw_tel, dict) else None, book=b)
-        has_deep = tel["tier"] != "L1_LIST" or any(tel.get(k) is not None for k in TELEMETRY_METRIC_KEYS)
-        if has_deep:
-            telemetry_count += 1
-        evaluated.append((b, tel))
-
-    quick_filter_counts = {
-        "all": sample_count,
-        "dark_horse": sum(1 for _, t in evaluated if t["is_dark_horse"]),
-        "newcomer": sum(1 for _, t in evaluated if t["is_newcomer"]),
-        "mainstream_pool": sum(1 for _, t in evaluated if t["is_mainstream_pool"]),
-        "high_audio": sum(1 for _, t in evaluated if t["is_high_audio"]),
-    }
-
-    if telemetry_count == 0:
+    def _unavailable_payload(filter_counts: dict[str, int]) -> dict[str, Any]:
         return {
             "available": False,
             "reason": "重新更新当前番茄榜单后即可查看 16 项深度数据与赛道开书洞见。",
@@ -1973,8 +1955,41 @@ def build_fanqie_insights(snapshot: dict[str, Any] | None) -> dict[str, Any] | N
                 "当前快照尚未附带 16 项深度遥测指标，点击「更新」重新读取当前番茄分类榜后即可生成实时开书切入建议。",
                 "支持按潜力黑马、新人突围、主流冷启动组与高听书盘一键筛选，筛选后每本书仍保留原榜名次。",
             ],
-            "quick_filter_counts": quick_filter_counts,
+            "quick_filter_counts": filter_counts,
         }
+
+    if not any(isinstance(b.get("telemetry"), dict) and b["telemetry"] for b in unique_books):
+        return _unavailable_payload({
+            "all": sample_count,
+            "dark_horse": 0,
+            "newcomer": 0,
+            "mainstream_pool": 0,
+            "high_audio": 0,
+        })
+
+    evaluated: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    telemetry_count = 0
+
+    for b in unique_books:
+        raw_tel = b.get("telemetry")
+        if not isinstance(raw_tel, dict) or not raw_tel:
+            continue
+        tel = compute_book_telemetry(raw_tel, book=b)
+        has_deep = tel["tier"] != "L1_LIST" or any(tel.get(k) is not None for k in TELEMETRY_METRIC_KEYS)
+        if has_deep:
+            telemetry_count += 1
+        evaluated.append((b, tel))
+
+    quick_filter_counts = {
+        "all": sample_count,
+        "dark_horse": sum(1 for _, t in evaluated if t["is_dark_horse"]),
+        "newcomer": sum(1 for _, t in evaluated if t["is_newcomer"]),
+        "mainstream_pool": sum(1 for _, t in evaluated if t["is_mainstream_pool"]),
+        "high_audio": sum(1 for _, t in evaluated if t["is_high_audio"]),
+    }
+
+    if telemetry_count == 0:
+        return _unavailable_payload(quick_filter_counts)
 
     # 1. Newcomer breakout rate (Lv.1~Lv.3 or <=2 books, non-matrix)
     known_author_books = [

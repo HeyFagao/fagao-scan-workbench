@@ -784,6 +784,7 @@ class Handler(BaseHTTPRequestHandler):
                     if check is not None: check()
                     self._send(200,result)
         except AppError as e: self._send(e.status,{'error':{'code':e.code,'message':e.message}})
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): return
         except Exception as e:
             if getattr(e,'code',None)=='installation_integrity_failed' and callable(getattr(e,'diagnostic',None)):
                 self._send(503,{'error':e.diagnostic()})
